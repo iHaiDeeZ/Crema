@@ -10429,7 +10429,7 @@ index a925a178..410d5165 100644
  }
 \ No newline at end of file
 diff --git a/src/Cafe/OS/libs/padscore/padscore.cpp b/src/Cafe/OS/libs/padscore/padscore.cpp
-index 3faa5fba..a63931b2 100644
+index 3faa5fba..79d9c6c8 100644
 --- a/src/Cafe/OS/libs/padscore/padscore.cpp
 +++ b/src/Cafe/OS/libs/padscore/padscore.cpp
 @@ -6,6 +6,7 @@
@@ -10461,13 +10461,15 @@ index 3faa5fba..a63931b2 100644
  }
  
  
-@@ -689,6 +693,20 @@ namespace padscore
+@@ -689,6 +693,22 @@ namespace padscore
  
  #pragma endregion
  
 +#if defined(__ORBIS__)
 +	// Crema: a player's controller exists (players 2-4: a Pro Controller each) before a PS4 user
 +	// with a DualShock 4 signs in for it - it counts as connected only with a pad behind it
++	static std::chrono::steady_clock::time_point s_cremaConnectedAt[InputManager::kMaxWPADControllers];
++
 +	static bool CremaWpadConnected(const std::shared_ptr<WPADController>& controller)
 +	{
 +		for (const auto& pad : controller->get_controllers())
@@ -10482,7 +10484,7 @@ index 3faa5fba..a63931b2 100644
  	void TickFunction(PPCInterpreter_t* hCPU)
  	{
  		auto& instance = InputManager::instance();
-@@ -707,6 +725,21 @@ namespace padscore
+@@ -707,6 +727,21 @@ namespace padscore
  
  				if (const auto controller = instance.get_wpad_controller(i))
  				{
@@ -10504,7 +10506,19 @@ index 3faa5fba..a63931b2 100644
  					if (controller->m_status == WPADController::ConnectCallbackStatus::ReportDisconnect || controller->was_home_button_down()) // fixed!
  					{
  						controller->m_status = WPADController::ConnectCallbackStatus::ReportConnect;
-@@ -732,6 +765,14 @@ namespace padscore
+@@ -718,6 +753,11 @@ namespace padscore
+ 					else if (controller->m_status == WPADController::ConnectCallbackStatus::ReportConnect) 
+ 					{
+ 						controller->m_status = WPADController::ConnectCallbackStatus::None;
++#if defined(__ORBIS__)
++						s_cremaConnectedAt[i] = std::chrono::steady_clock::now();
++						cemuLog_log(LogType::Force, "WPAD: channel {} connected (connect callback {:08x})", i,
++							g_padscore.controller_data[i].connectCallback.GetMPTR());
++#endif
+ 						cemuLog_log(LogType::InputAPI, "Calling WPADConnectCallback({}, {})", i, WPAD_ERR_NONE);
+ 						PPCCoreCallback(g_padscore.controller_data[i].connectCallback, i, WPAD_ERR_NONE);
+ 					}
+@@ -732,6 +772,21 @@ namespace padscore
  			{
  				if (const auto controller = instance.get_wpad_controller(i))
  				{
@@ -10512,14 +10526,21 @@ index 3faa5fba..a63931b2 100644
 +					// an extension only after its controller was reported connected (the game sets the
 +					// channel up then: Mario Kart 8 wrote through a null pointer for a Pro Controller
 +					// "extension" on a channel it had just been told was empty)
++					// and not in the same moment: a real Wii U reports the extension a while after the
++					// connection, and Mario Kart 8 sets its player up in between (same tick: still a crash)
 +					if (!CremaWpadConnected(controller) ||
-+						(g_padscore.controller_data[i].connectCallback && controller->m_status != WPADController::ConnectCallbackStatus::None))
++						(g_padscore.controller_data[i].connectCallback &&
++							(controller->m_status != WPADController::ConnectCallbackStatus::None ||
++								std::chrono::steady_clock::now() - s_cremaConnectedAt[i] < std::chrono::milliseconds(500))))
 +						continue;
++					if (controller->m_extension_status == WPADController::ConnectCallbackStatus::ReportConnect)
++						cemuLog_log(LogType::Force, "WPAD: channel {} extension {} (callback {:08x})", i, (uint32)controller->get_device_type(),
++							g_padscore.controller_data[i].extension_callback.GetMPTR());
 +#endif
  					if (controller->m_extension_status == WPADController::ConnectCallbackStatus::ReportConnect)
  					{
  						controller->m_extension_status = WPADController::ConnectCallbackStatus::None;
-@@ -749,6 +790,10 @@ namespace padscore
+@@ -749,6 +804,10 @@ namespace padscore
  			{
  				if (const auto controller = instance.get_wpad_controller(i))
  				{
@@ -10530,7 +10551,7 @@ index 3faa5fba..a63931b2 100644
  					cemuLog_log(LogType::InputAPI, "Calling WPADsamplingCallback({})", i);
  					PPCCoreCallback(g_padscore.controller_data[i].sampling_callback, i);
  				}
-@@ -823,3 +868,71 @@ namespace padscore
+@@ -823,3 +882,71 @@ namespace padscore
  	}
  
  }
