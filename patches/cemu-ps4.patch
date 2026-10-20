@@ -14826,10 +14826,10 @@ index 00000000..ab078b27
 +} // namespace PS4CheatsPage
 diff --git a/src/gui/ps4/PS4PauseMenu.cpp b/src/gui/ps4/PS4PauseMenu.cpp
 new file mode 100644
-index 00000000..4c2f7bda
+index 00000000..994e978a
 --- /dev/null
 +++ b/src/gui/ps4/PS4PauseMenu.cpp
-@@ -0,0 +1,1549 @@
+@@ -0,0 +1,1553 @@
 +#include "gui/ps4/PS4PauseMenu.h"
 +
 +#include "gui/ps4/launcher/CremaSettings.h"
@@ -15372,8 +15372,12 @@ index 00000000..4c2f7bda
 +	{
 +		auto controller = PlayerController(player);
 +		auto pad = controller ? std::dynamic_pointer_cast<PS4PadController>(Pad(controller)) : nullptr;
-+		if (pad)
-+			pad->set_hover_pointer(controller->type() == EmulatedController::Type::Wiimote);
++		if (!pad)
++			return;
++		pad->set_hover_pointer(controller->type() == EmulatedController::Type::Wiimote);
++		// the game's Motion setting for every player's pad (only player 1's had it: the other
++		// players' Wii Remotes didn't point or tilt)
++		pad->set_use_motion(CremaSettings::On("motion", sGameId));
 +	}
 +
 +	// the game's own layouts: controllerProfiles/crema-<title ID> (player 1), crema-<title ID>-p2 ...
@@ -16406,10 +16410,10 @@ index 00000000..7c96bca0
 +} // namespace PS4PauseMenu
 diff --git a/src/gui/ps4/PS4WindowSystem.cpp b/src/gui/ps4/PS4WindowSystem.cpp
 new file mode 100644
-index 00000000..bc691781
+index 00000000..2fa006dc
 --- /dev/null
 +++ b/src/gui/ps4/PS4WindowSystem.cpp
-@@ -0,0 +1,944 @@
+@@ -0,0 +1,950 @@
 +// PS4 frontend: WindowSystem without a window system. Boots like the wx UI (CemuApp::OnInit +
 +// MainWindow::FileLoad) with fixed paths, renders full screen through VideoOut (PS4WSI.cpp) and
 +// keeps the main thread for the emulator's housekeeping.
@@ -17189,13 +17193,19 @@ index 00000000..bc691781
 +			setenv("RADV_PS4_TRACE", "1", 1);
 +			Trace("GPU fault recorder on");
 +		}
-+		if (auto gamepad = inputManager.get_controller(0))
++		// every player's pads (players 2-4 too), not just player 1's
 +		{
 +			const bool motion = CremaSettings::On("motion", gameId);
-+			for (const auto& controller : gamepad->get_controllers())
++			for (size_t player = 0; player < InputManager::kMaxController; player++)
 +			{
-+				if (controller->api() == InputAPI::PS4Pad && controller->has_motion())
-+					controller->set_use_motion(motion);
++				const auto emulated = inputManager.get_controller(player);
++				if (!emulated)
++					continue;
++				for (const auto& controller : emulated->get_controllers())
++				{
++					if (controller->api() == InputAPI::PS4Pad)
++						controller->set_use_motion(motion);
++				}
 +			}
 +		}
 +
@@ -17624,10 +17634,10 @@ index 00000000..3bacd01f
 +} // namespace CremaCovers
 diff --git a/src/gui/ps4/launcher/CremaGraphicPacks.cpp b/src/gui/ps4/launcher/CremaGraphicPacks.cpp
 new file mode 100644
-index 00000000..328deb23
+index 00000000..f20f0008
 --- /dev/null
 +++ b/src/gui/ps4/launcher/CremaGraphicPacks.cpp
-@@ -0,0 +1,367 @@
+@@ -0,0 +1,372 @@
 +#include "gui/ps4/launcher/CremaGraphicPacks.h"
 +#include "gui/ps4/launcher/CremaCovers.h"
 +#include "gui/ps4/launcher/CremaHttp.h"
@@ -17891,6 +17901,11 @@ index 00000000..328deb23
 +	GraphicPack2::LoadAll();
 +}
 +
++int TotalCount()
++{
++	return (int)GraphicPack2::GetGraphicPacks().size();
++}
++
 +int PackCount(const std::string& titleId)
 +{
 +	return (int)PacksOf(titleId).size();
@@ -17997,10 +18012,10 @@ index 00000000..328deb23
 +} // namespace CremaGraphicPacks
 diff --git a/src/gui/ps4/launcher/CremaGraphicPacks.h b/src/gui/ps4/launcher/CremaGraphicPacks.h
 new file mode 100644
-index 00000000..b972bf85
+index 00000000..f4644a71
 --- /dev/null
 +++ b/src/gui/ps4/launcher/CremaGraphicPacks.h
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,49 @@
 +// Cemu's community graphic packs (github.com/cemu-project/cemu_graphic_packs) for the launcher:
 +// the latest release downloaded into Cemu's graphicPacks/downloadedGraphicPacks folder (as Cemu's
 +// "Download latest community graphic packs"), and each game's packs turned on and off with their
@@ -18043,6 +18058,8 @@ index 00000000..b972bf85
 +	bool header = false;
 +};
 +std::vector<Row> Rows(const std::string& titleId);
++// every pack loaded (downloaded or copied into graphicPacks)
++int TotalCount();
 +int PackCount(const std::string& titleId);
 +
 +// Left (-1) / Right or Cross (+1) on a row: a pack on or off, or the next preset; saved at once.
@@ -19371,10 +19388,10 @@ index 00000000..132ae41c
 +} // namespace CremaUpdater
 diff --git a/src/gui/ps4/launcher/Launcher.cpp b/src/gui/ps4/launcher/Launcher.cpp
 new file mode 100644
-index 00000000..1db16f63
+index 00000000..4616137a
 --- /dev/null
 +++ b/src/gui/ps4/launcher/Launcher.cpp
-@@ -0,0 +1,5048 @@
+@@ -0,0 +1,5058 @@
 +// The Crema launcher, ported from DolphinPS4's PS4XMB (cover-flow Library and PSP-style XMB, side
 +// panels, themes, wallpapers, sounds, languages). Kept from it: the menus, the game library, the
 +// settings lists (CremaSettings, global or per game), themes and wallpapers, the game folder
@@ -20863,9 +20880,13 @@ index 00000000..1db16f63
 +			m_packNote = "Up to date: " + result.version + ".";
 +		else
 +			m_packNote = "The download failed: " + result.error;
-+		if (!shown)
++		// a list open meanwhile (copied packs) is rebuilt too: the reload replaced its packs
++		if (!(m_panel.open && m_panel.setting == SET_GAME_PACKS))
 +			return;
++		const int selected = m_panel.selected;
 +		OpenGamePacks(m_panel.gameId, m_packTitle);
++		if (!shown)
++			m_panel.selected = std::min(selected, (int)m_panel.rows.size() - 1);
 +		Play(result.installed || result.upToDate ? "confirm" : "error");
 +	}
 +
@@ -20879,13 +20900,18 @@ index 00000000..1db16f63
 +		m_panel.title = "Graphic Packs";
 +		m_packTitle = title;
 +		const std::string installed = CremaGraphicPacks::InstalledVersion(PacksFolder());
-+		if (installed.empty() || m_packThread.joinable())
++		// packs copied into graphicPacks by hand count too (Cemu loads every rules.txt under it):
++		// only with none at all is the list waiting for the download
++		const bool anyPacks = CremaGraphicPacks::TotalCount() > 0;
++		if (!anyPacks)
 +		{
 +			// not here yet (the first time): downloaded now, then the list (UpdatePackDownload)
-+			StartPackDownload();
++			if (!m_packThread.joinable())
++				StartPackDownload();
 +			m_panel.lines = {"", title, "", "Getting Cemu's community graphic packs..."};
 +			return;
 +		}
++		const std::string source = !installed.empty() ? installed : std::string("graphicPacks");
 +		for (const CremaGraphicPacks::Row& pack : CremaGraphicPacks::Rows(gameId))
 +		{
 +			SettingRow row{pack.label, pack.value, pack.key, pack.header};
@@ -20894,9 +20920,10 @@ index 00000000..1db16f63
 +			m_panel.rows.push_back(row);
 +		}
 +		if (m_panel.rows.empty())
-+			m_panel.rows.push_back({"No graphic packs for this game in " + installed, "", "", true});
++			m_panel.rows.push_back({"No graphic packs for this game in " + source, "", "", true});
 +		m_panel.rows.push_back({"", "", "", true});
-+		SettingRow update{"Check for Updates", installed, "__packs_update__"};
++		SettingRow update{"Check for Updates", m_packThread.joinable() ? std::string("Downloading...") : installed.empty() ? std::string("Not downloaded") : installed,
++			"__packs_update__"};
 +		update.help = (m_packNote.empty() ? std::string() : m_packNote + " ") +
 +			"Cross: download the newest community graphic packs (github.com/cemu-project/cemu_graphic_packs).";
 +		m_panel.rows.push_back(update);
@@ -21911,8 +21938,8 @@ index 00000000..1db16f63
 +		{
 +			if (row.key == "__packs_update__")
 +			{
-+				if (direction <= 0)
-+					return; // Cross only
++				if (direction <= 0 || m_packThread.joinable())
++					return; // Cross only; one download at a time
 +				m_panel.rows.clear();
 +				m_panel.lines = {"", m_packTitle, "", "Asking GitHub for the latest release..."};
 +				StartPackDownload();
