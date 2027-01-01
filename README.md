@@ -73,7 +73,12 @@ You bring your own game backups. Nothing copyrighted is bundled: no games, firmw
 - Change the controllers and their buttons, restart the game, or quit straight back to the launcher.
 
 **Online, your way**
-- Play on [Pretendo Network](https://pretendo.network) with your own Wii U's files, or on your own
+- **Crema Network**: free online play without any Wii U files. Create an account in the *Friends*
+  tab, start a game, and you're matched with other Crema players who have the same game and update.
+- Every account has its own Crema ID, avatar, status and friends list. *Play Together* makes a room for
+  the people you choose.
+- It is new: Mario Kart 8 is the first game it was made with, and other games may not connect yet.
+- Or play on [Pretendo Network](https://pretendo.network) with your own Wii U's files, or on your own
   private Pretendo server.
 
 **Make it yours**
@@ -170,7 +175,7 @@ player has.
 | Emulation | CPU mode (Auto, multi-core, single-core), thread quantum, shader compilation, graphics accuracy, console language, Mii data, compare results, thread fairness |
 | Audio | Game volume, GamePad speaker, audio buffer |
 | Controls | Touchpad mode (touch screen or Minus / HOME), motion controls |
-| Online | Off, Pretendo or a private server (with its address), and whether each one's files are there |
+| Online | Crema Network (Automatic), Pretendo or a private server (with its address), and Online Play on or off |
 | Diagnostics | Performance log, freeze reports, TV screenshots, file access log, profiler, GPU fault recorder |
 
 The launcher also has its language, sounds, volume, menu style and clock, the game folder, a cover
@@ -281,7 +286,8 @@ the Crema version (**Settings → About**), your PS4 model and firmware.
   this way.
 - Save states aren't supported; save in the game. Your saves are in `/data/Crema/mlc01/usr/save`
   and carry over to new versions.
-- Online play needs files from your own Wii U (made with Dumpling).
+- Crema Network needs no Wii U files. Pretendo and private servers need files from your own Wii U (made with
+  Dumpling).
 - Only the original PS4 has been tested so far. PS4 Pro reports are welcome.
 
 ## Thanks

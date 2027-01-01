@@ -10,6 +10,7 @@ set(PS4_RUNTIME_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/../port/ps4_runtime.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../port/ps4_dlmalloc.c
     ${CMAKE_CURRENT_LIST_DIR}/../port/ps4_crashlog.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../port/ps4_link.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../port/ps4_sampler.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../port/ps4_net.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../port/ps4_netfs.cpp
@@ -77,6 +78,17 @@ foreach (rule ".data" ".tdata" ".tbss")
     endif ()
     string(REPLACE "*(${rule})" "*(${rule} ${rule}.*)" PS4_LINK_SCRIPT_TEXT "${PS4_LINK_SCRIPT_TEXT}")
 endforeach ()
+# A game's own app (src/CMakeLists.txt CREMA_AOT_OBJECTS): its translated code (section .crema_aot,
+# tests/jittest/aotbuild.sh AOT_PS4) goes after all of Crema's code, which keeps the place it has
+# in every other build - the crash log, the profiler and the open() tracking take the first 64 MiB
+# of .text for Crema's code (the app crashed at its start when 100 MiB of translated code came first)
+if (CREMA_AOT_OBJECTS)
+    string(FIND "${PS4_LINK_SCRIPT_TEXT}" "*(.text .text.*)" PS4_TEXT_POS)
+    if (PS4_TEXT_POS EQUAL -1)
+        message(FATAL_ERROR "Unexpected ${PS4_LINK_SCRIPT_IN}: no '*(.text .text.*)' rule to patch")
+    endif ()
+    string(REPLACE "*(.text .text.*)" "*(.text .text.*)\n\t\t*(.crema_aot)" PS4_LINK_SCRIPT_TEXT "${PS4_LINK_SCRIPT_TEXT}")
+endif ()
 file(WRITE ${PS4_LINK_SCRIPT} "${PS4_LINK_SCRIPT_TEXT}")
 string(REPLACE "${PS4_LINK_SCRIPT_IN}" "${PS4_LINK_SCRIPT}" CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS}")
 if (NOT CMAKE_EXE_LINKER_FLAGS MATCHES "ps4-link.x")

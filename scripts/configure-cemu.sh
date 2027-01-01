@@ -6,7 +6,8 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 source "$HERE/ps4-env.sh"
 SRC="${CEMU_SRC:-$PS4_BUILD_ROOT/src/Cemu}"
-BUILD="$PS4_BUILD_ROOT/build/cemu"
+# CEMU_BUILD: another build dir (a game's own app: scripts/package-cemu.sh)
+BUILD="${CEMU_BUILD:-$PS4_BUILD_ROOT/build/cemu}"
 ps4_cmake -S "$SRC" -B "$BUILD" -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$HERE/../toolchain/ps4-cemu.cmake" \
     "-DCMAKE_PROJECT_Cemu_INCLUDE=$HERE/../toolchain/ps4-love-style.cmake" \

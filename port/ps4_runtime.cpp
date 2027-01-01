@@ -45,6 +45,7 @@ int32_t sceKernelAllocateDirectMemory(off_t start, off_t end, size_t len, size_t
 int32_t sceKernelMapDirectMemory(void** addr, size_t len, int32_t prot, int32_t flags, off_t phys,
                                  size_t align);
 int32_t sceKernelReleaseDirectMemory(off_t start, size_t len);
+int32_t sceKernelQueryMemoryProtection(void* address, void** start, void** end, uint32_t* protection);
 struct SceKernelSwVersion {
     size_t size;
     char text[0x1C];
@@ -68,6 +69,7 @@ void* memcpy(void* dst, const void* src, size_t n);
 // port/ps4_crashlog.cpp (weak: a program may link without it).
 __attribute__((weak)) void ps4_boot_trace(const char* stage);
 int ps4_heap_ok(void* msp);  // port/ps4_dlmalloc.c
+size_t ps4_heap_top_free(void* msp);  // port/ps4_dlmalloc.c
 
 extern char __text_start[];  // OpenOrbis link.x: start of .text (ELF address 0)
 }
@@ -103,12 +105,22 @@ unsigned long long elf(const void* address) {
                                            reinterpret_cast<uintptr_t>(__text_start));
 }
 
-// Logs the code addresses on the current stack (no frame pointers in release builds).
+// Logs the code addresses on the current stack (no frame pointers in release builds), never past
+// the end of the stack's mapping: a thread only a little way into its stack read past it and ended
+// the app (Breath of the Wild, Crema Lab 3.32, when the heap filled up).
 void logStack() {
     const uintptr_t base = reinterpret_cast<uintptr_t>(__text_start);
     const auto* stack = static_cast<const uintptr_t*>(__builtin_frame_address(0));
+    void* mapStart = nullptr;
+    void* mapEnd = nullptr;
+    uint32_t protection = 0;
+    int words = 0;
+    if (sceKernelQueryMemoryProtection(const_cast<uintptr_t*>(stack), &mapStart, &mapEnd, &protection) == 0 &&
+        (protection & 1))
+        words = static_cast<int>((reinterpret_cast<uintptr_t>(mapEnd) - reinterpret_cast<uintptr_t>(stack)) /
+                                 sizeof(uintptr_t));
     int found = 0;
-    for (int i = 0; i < 512 && found < 16; i++) {
+    for (int i = 0; i < 512 && i < words && found < 16; i++) {
         if (stack[i] >= base && stack[i] < base + 0x1000000) {
             heapLog("[cemu] heap:   stack elf 0x%llx\n", static_cast<unsigned long long>(stack[i] - base));
             found++;
@@ -240,11 +252,27 @@ uintptr_t g_overflowBase = 0;
 size_t g_overflowSize = 0;
 bool g_overflowTried = false;
 
+bool g_overflowDone = false;  // the attempt is over (g_overflow set, or no direct memory)
+
+mspace overflowHeapCreate();
 mspace overflowHeap() {
     if (mspace msp = __atomic_load_n(&g_overflow, __ATOMIC_ACQUIRE))
         return msp;
-    if (__atomic_exchange_n(&g_overflowTried, true, __ATOMIC_ACQ_REL))
-        return __atomic_load_n(&g_overflow, __ATOMIC_ACQUIRE);  // another thread is (or was) at it
+    if (__atomic_exchange_n(&g_overflowTried, true, __ATOMIC_ACQ_REL)) {
+        // another thread is setting it up (~16 ms): wait for it. Returning nothing meanwhile failed
+        // the allocations of every thread that ran out at the same time (Breath of the Wild, 3.32).
+        while (!__atomic_load_n(&g_overflowDone, __ATOMIC_ACQUIRE)) {
+            struct timespec pause = {0, 200000};
+            nanosleep(&pause, nullptr);
+        }
+        return __atomic_load_n(&g_overflow, __ATOMIC_ACQUIRE);
+    }
+    mspace msp = overflowHeapCreate();
+    __atomic_store_n(&g_overflowDone, true, __ATOMIC_RELEASE);
+    return msp;
+}
+
+mspace overflowHeapCreate() {
     const size_t sizes[] = {512 * MB, 384 * MB, 256 * MB, 128 * MB};
     for (size_t size : sizes) {
         off_t phys = 0;
@@ -490,7 +518,7 @@ void* __wrap_memalign(size_t alignment, size_t size) {
 // recompiler (allocation heavy) took seconds per function.
 void ps4_heap_private_arena(const char* name) {
     static const char* const busy[] = {"PPCRecompiler", "OSSched[core=0]", "OSSched[core=1]", "OSSched[core=2]",
-                                       "LatteThread", "compilePl", "vkShaderComp", "plCacheCompiler",
+                                       "LatteThread", "LatteDriver", "compilePl", "vkShaderComp", "plCacheCompiler",
                                        "vkDriverPlCache", "fileCache", "PS4AudioOut", "H264Decoder"};
     if (t_arena || !name || !getHeap())
         return;
@@ -786,9 +814,10 @@ void* __wrap_mmap(void* addr, size_t len, int prot, int flags, int fd, off_t off
 // (CoreTiming's throttle, std::chrono timeouts, the port's wait timers): ~6-9% of each thread in
 // FIFA Street 2. The counter is invariant on the PS4's Jaguar cores; it is anchored to the
 // kernel's clock on first use, so absolute times from both agree. Other clocks go to the kernel.
+// (No count of the reads: every thread writing one shared counter moved its cache line between
+// the PS4's cores at each read; Crema's GPU thread reads the clock at every draw.)
 int __real_clock_gettime(clockid_t id, struct timespec* ts);
 uint64_t sceKernelGetTscFrequency_ps4() __asm__("sceKernelGetTscFrequency");
-unsigned long long ps4_clock_reads;  // DolphinNoGUI monitor (approximate, unsynchronised)
 
 int __wrap_clock_gettime(clockid_t id, struct timespec* ts) {
     if (id != CLOCK_MONOTONIC)
@@ -811,7 +840,6 @@ int __wrap_clock_gettime(clockid_t id, struct timespec* ts) {
     }();
     if (!anchor.ok)
         return __real_clock_gettime(id, ts);
-    ps4_clock_reads++;
     const uint64_t ticks = __builtin_ia32_rdtsc() - anchor.tsc;
     const uint64_t ns =
         anchor.ns + static_cast<uint64_t>((static_cast<unsigned __int128>(ticks) * anchor.mult) >> 32);
@@ -981,6 +1009,30 @@ extern "C" void ps4_boost_thread() {
     scePthreadSetprio(scePthreadSelf(), 650);
 }
 
+// Crema setting thread_placement = grouped (gui/ps4/launcher/CremaSettings.cpp): the threads that hand
+// each other the most data on one CPU module. The PS4's eight Jaguar cores are two modules of four
+// (0-3 and 4-7, the app has 0-6), each with its own 2 MB cache; a cache line one module wrote that the
+// other reads crosses between them, slower than a read from memory. Group 0, cores 0-3: the Wii U's
+// core 1 (most games' main thread, writing the GPU's commands and shader constants), the GPU thread
+// and its driver thread. Group 1, cores 4-6: the Wii U's cores 0 and 2. Other threads go anywhere.
+extern "C" {
+int g_ps4_thread_groups = 0;
+}
+
+extern "C" void ps4_place_thread(int group, const char* name) {
+    if (!g_ps4_thread_groups)
+        return;
+    const uint64_t cores = group == 0 ? 0x0F : 0x70;
+    const int result = reinterpret_cast<SetAffinityFn>(&scePthreadSetaffinity)(scePthreadSelf(), cores);
+    sched_yield(); // onto one of them now
+    uint64_t now = 0;
+    reinterpret_cast<GetAffinityFn>(&scePthreadGetaffinity)(scePthreadSelf(), &now);
+    char line[128];
+    snprintf(line, sizeof(line), "threads: %s on cores %#llx (%#x, now %#llx)", name, static_cast<unsigned long long>(cores),
+             result, static_cast<unsigned long long>(now));
+    ps4_boot_trace(line);
+}
+
 int __wrap_pthread_create(pthread_t* thread, const pthread_attr_t* attr, void* (*start)(void*), void* arg) {
     // the stack: at least kMinThreadStack
     pthread_attr_t local;
@@ -1049,6 +1101,85 @@ size_t ps4rt_heap_size(void) {
 // top count too).
 size_t ps4rt_heap_footprint(void) {
     return mspace_footprint(getHeap());
+}
+// The heap's fill for the periodic report: "heap N of M MiB filled (+ overflow O of P MiB)" -
+// how far up each heap has been used (freed chunks below that count: an upper bound).
+void ps4rt_heap_report(char* out, size_t size) {
+    getHeap();
+    int len = snprintf(out, size, "heap %zu of %zu MiB filled", (g_heapSize - ps4_heap_top_free(g_heap)) / MB,
+                       g_heapSize / MB);
+    if (mspace overflow = __atomic_load_n(&g_overflow, __ATOMIC_ACQUIRE))
+        snprintf(out + len, size - len, " (+ overflow %zu of %zu MiB)",
+                 (g_overflowSize - ps4_heap_top_free(overflow)) / MB, g_overflowSize / MB);
+}
+
+// What the time stamp counter, the clocks, a yield, atomics and float conversions cost on this
+// console, in ns per call (not called normally: Lab 3.32 logged it at launcher start). Measured
+// 2026-10-21: rdtsc 27.7, clock_gettime 50, kernel clock 777, sched_yield 8755, lock xadd 10,
+// mutex 60, mulsd 2.6, CVTSD2SS+CVTSS2SD 9.5, mulss 1.3.
+uint64_t ps4b_read_tsc() __asm__("sceKernelReadTsc");
+uint64_t ps4b_process_time() __asm__("sceKernelGetProcessTime");
+void ps4_timer_bench(char* out, size_t size) {
+    volatile uint64_t sink = 0;
+    int len = snprintf(out, size, "bench (ns per call):");
+    auto run = [&](const char* name, int count, auto&& body) {
+        const uint64_t start = ps4b_process_time();
+        uint64_t sum = 0;
+        for (int i = 0; i < count; i++)
+            sum += body();
+        const uint64_t us = ps4b_process_time() - start;
+        sink = sink + sum;
+        if (len < (int)size - 48)
+            len += snprintf(out + len, size - len, " %s %.1f", name, us * 1000.0 / count);
+    };
+    run("loop", 1000000, [] { return (uint64_t)1; });
+    run("rdtsc", 100000, [] { return __builtin_ia32_rdtsc(); });
+    run("lfence+rdtsc", 100000, [] { _mm_lfence(); return __builtin_ia32_rdtsc(); });
+    run("rdtscp", 100000, [] { unsigned aux; return __builtin_ia32_rdtscp(&aux); });
+    run("sceKernelReadTsc", 100000, [] { return ps4b_read_tsc(); });
+    run("clock_gettime", 100000, [] {
+        struct timespec ts;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        return (uint64_t)ts.tv_nsec;
+    });
+    run("kernel_clock_gettime", 20000, [] {
+        struct timespec ts;
+        __real_clock_gettime(CLOCK_MONOTONIC, &ts);
+        return (uint64_t)ts.tv_nsec;
+    });
+    run("process_time", 20000, [] { return ps4b_process_time(); });
+    run("sched_yield", 20000, [] { return (uint64_t)sched_yield(); });
+    static std::atomic<uint64_t> counter{0};
+    run("lock_xadd", 1000000, [] { return counter.fetch_add(1); });
+    run("mfence", 1000000, [] { _mm_mfence(); return (uint64_t)1; });
+    static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+    run("mutex", 200000, [] {
+        pthread_mutex_lock(&mutex);
+        pthread_mutex_unlock(&mutex);
+        return (uint64_t)1;
+    });
+    // float latencies as the recompiled game code chains them (xmm0 carries the chain from one
+    // iteration to the next; 1.0 * 1.0 stays normal): a single-precision op is computed in double
+    // and rounded with CVTSD2SS + CVTSS2SD
+    // (the registers are set on each test's first pass: the clock calls between tests clobber them)
+#define PS4B_FLOAT(name, init, body)                                                   \
+    run(name, 1000000, [first = true]() mutable {                                      \
+        if (first) {                                                                   \
+            asm volatile("pcmpeqw %%xmm1, %%xmm1\n psllq $54, %%xmm1\n psrlq $2, %%xmm1\n" \
+                         init "movaps %%xmm1, %%xmm0" ::: "xmm0", "xmm1");                 \
+            first = false;                                                             \
+        }                                                                              \
+        asm volatile(body ::: "xmm0", "xmm2");                                         \
+        return (uint64_t)1;                                                            \
+    })
+    PS4B_FLOAT("mulsd", "", "mulsd %%xmm1, %%xmm0");
+    PS4B_FLOAT("addsd+subsd", "", "addsd %%xmm1, %%xmm0\n subsd %%xmm1, %%xmm0");
+    PS4B_FLOAT("round", "", "cvtsd2ss %%xmm0, %%xmm0\n cvtss2sd %%xmm0, %%xmm0");
+    PS4B_FLOAT("mulsd+round", "", "mulsd %%xmm1, %%xmm0\n cvtsd2ss %%xmm0, %%xmm0\n cvtss2sd %%xmm0, %%xmm0");
+    PS4B_FLOAT("mulss", "cvtsd2ss %%xmm1, %%xmm1\n", "mulss %%xmm1, %%xmm0");
+    PS4B_FLOAT("movsd_merge", "", "movsd %%xmm0, %%xmm2\n movsd %%xmm2, %%xmm0");
+    PS4B_FLOAT("movaps", "", "movaps %%xmm0, %%xmm2\n movaps %%xmm2, %%xmm0");
+#undef PS4B_FLOAT
 }
 
 }  // extern "C"

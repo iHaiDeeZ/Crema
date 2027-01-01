@@ -162,7 +162,20 @@ too.
 ## Online play
 
 **Can I play online?**
-On [Pretendo Network](https://pretendo.network), with your own Wii U's files. Dump them from your
+Yes, with Crema Network: it is free and needs no files from a Wii U. Open the *Friends* tab and
+create an account, leave *Settings → Online* on *Automatic*, and start the game. Players who have the
+same game and the same update are matched with each other. It is new, so some games may not connect yet.
+
+**Can I play with one friend only?**
+Yes: add them by their Crema ID in the *Friends* tab, then use *Play Together* to make a room and
+invite them.
+
+**I forgot my password.**
+Choose *Forgot Your Password?* where you sign in: a code comes by email. The recovery code you got when you
+made the account works too.
+
+**Can I use Pretendo Network?**
+Yes: [Pretendo Network](https://pretendo.network) works with your own Wii U's files. Dump them from your
 Wii U with Dumpling and put them in `/data/Crema/online/pretendo/`, then set *Settings → Online* to
 *Pretendo*. The *Pretendo Files* row shows what's still missing (`otp.bin`, `seeprom.bin`, the
 certificates and your account).

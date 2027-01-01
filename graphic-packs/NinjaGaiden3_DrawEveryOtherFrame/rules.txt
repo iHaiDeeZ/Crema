@@ -1,0 +1,7 @@
+[Definition]
+titleIds = 0005000010110A00
+name = Draw every other frame (faster gameplay)
+path = "Ninja Gaiden 3: Razor's Edge/Crema/Draw every other frame"
+description = Crema (game version v80). The game moves its world one step per drawn frame, so below 60 FPS it runs in slow motion. In gameplay this skips the drawing on every other frame while the world still moves every frame: the picture changes up to 30 times a second and the game runs faster (PS4 Pro: ~44 game FPS, 73% speed, no flicker). Cutscenes (30 FPS) are drawn every frame. Comes with Crema and is on by default.
+version = 7
+default = true

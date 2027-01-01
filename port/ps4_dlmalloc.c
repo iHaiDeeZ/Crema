@@ -37,3 +37,10 @@ int ps4_heap_ok(void* msp) {
   mstate ms = (mstate)msp;
   return ok_magic(ms);
 }
+
+/* The free space above the highest chunk ever used (the top chunk): with the heap one block of
+ * fixed size, capacity minus this is how far it has been filled (freed chunks below count). */
+size_t ps4_heap_top_free(void* msp) {
+  mstate ms = (mstate)msp;
+  return ms->topsize;
+}

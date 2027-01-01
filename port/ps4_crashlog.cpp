@@ -35,6 +35,9 @@ extern "C" __attribute__((weak)) void ps4_crash_jit_info(int fd, uint64_t rip, i
 // the emulator's note for its menu, and its restart into the menu (Crema: PS4WindowSystem.cpp)
 extern "C" __attribute__((weak)) void ps4_crash_note();
 extern "C" __attribute__((weak)) void ps4_crash_restart();
+// Crema Lab Link (ps4_link.cpp): the boot trace's lines and the crash report, live on the PC
+extern "C" void ps4_link_record(const char* kind, const char* text, size_t length);
+extern "C" void ps4_link_crash(const char* path, long from);
 
 // Back into the emulator's menu if it has one, else the process ends.
 [[noreturn]] static void endAfterCrash(int status) {
@@ -216,6 +219,7 @@ void crashHandler(int sig, siginfo_t* info, void* context) {
 
     int fd = open("/data/Crema/crash.log", O_WRONLY | O_CREAT | O_APPEND, 0666);
     const bool ownFile = fd >= 0;
+    const off_t reportStart = ownFile ? lseek(fd, 0, SEEK_END) : -1;  // this report, for the Lab Link
     if (!ownFile && traceFd() >= 0) {  // (1.69: a crash left no report; opening files was failing)
         // the report then goes to the boot trace, which is already open (1.73: the PS4's open file
         // limit was reached and the crash left no report)
@@ -279,6 +283,9 @@ void crashHandler(int sig, siginfo_t* info, void* context) {
         if (traceFd() >= 0)
             writeAll(traceFd(), "guest state written to log.txt\n");
     }
+    // the report on the PC too (Crema Lab Link; nothing when it's off)
+    if (reportStart >= 0)
+        ps4_link_crash("/data/Crema/crash.log", static_cast<long>(reportStart));
 
     // End the process here (or restart into the menu) rather than with the system's crash report:
     // on FW 13.52 that coredump of a homebrew app never finished and hung the console until a
@@ -302,6 +309,7 @@ void crashHandler(int sig, siginfo_t* info, void* context) {
         }
         snprintf(message, sizeof(message), "uncaught exception %s: %s", name ? name : type->name(), what);
     }
+    ps4_link_record("trace", message, strlen(message));
     if (traceFd() >= 0)
         writeFormat(traceFd(), "%s\n", message);
     const int fd = open("/data/Crema/crash.log", O_WRONLY | O_CREAT | O_APPEND, 0666);
@@ -353,6 +361,7 @@ extern "C" __attribute__((noinline)) void ps4_trace_callers(const char* what) {
 // Appends a line to /data/Crema/boot-trace.log (startup milestones), prefixed with the
 // seconds since the first trace line.
 extern "C" void ps4_boot_trace(const char* stage) {
+    ps4_link_record("trace", stage, strlen(stage));
     const int fd = traceFd();
     if (fd < 0)
         return;
